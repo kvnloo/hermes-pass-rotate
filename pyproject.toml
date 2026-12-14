@@ -1,6 +1,6 @@
 [project]
 name = "hermes-pass-rotate"
-version = "0.1.0"
+version = "0.2.0"
 description = "Hermes Agent plugin: audit a Proton Pass vault, find leaked keys, and rotate credentials model-blind."
 readme = "README.md"
 license = { text = "MIT" }

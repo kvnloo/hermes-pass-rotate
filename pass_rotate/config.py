@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Optional
@@ -22,6 +23,32 @@ def _num(value: Any, default: float, cast=float):
         return cast(value) if value not in (None, "") else default
     except (TypeError, ValueError):
         return default
+
+
+def read_secret_env(name: str, env: Optional[Mapping[str, str]] = None) -> str:
+    """Secret env lookup (Hermes Catalog Rule 11): ``agent.secret_scope.get_secret`` inside Hermes, an explicit
+    ``env`` mapping when given, ``os.environ`` only when Hermes is not importable. Never reads .env files."""
+    if env is not None:
+        return str(env.get(name) or "")
+    try:
+        from agent.secret_scope import get_secret
+    except ImportError:
+        return str(os.environ.get(name) or "")
+    try:
+        return str(get_secret(name) or "")
+    except Exception:  # unscoped / multiplex fail-closed: treat as unset
+        return ""
+
+
+def _choice(value: Any, allowed: tuple, default: str) -> str:
+    v = str(value or "").strip().lower()
+    return v if v in allowed else default
+
+
+def _list(value: Any) -> list:
+    if isinstance(value, str):
+        value = [p for p in re.split(r"[,:;\n]", value) if p.strip()] if value.strip() else []
+    return [str(v).strip() for v in (value or []) if str(v).strip()]
 
 
 def default_state_dir(env: Optional[Mapping[str, str]] = None) -> Path:
@@ -53,11 +80,23 @@ class PassRotateConfig:
     audit_reason_prefix: str = "Hermes pass-rotate"
     state_dir: str = ""
     stale_days: int = 365
+    # --- v0.2.0
+    encryption_mode: str = "auto"  # auto | age | aesgcm | none
+    pii_egress_mode: str = "redact"  # off | warn | redact | pseudonymize
+    pii_use_ner: bool = True
+    pii_use_gliner: bool = False
+    doc_guard_enabled: bool = True
+    sensitive_doc_dirs: list = field(default_factory=list)
+    doc_store_dir: str = ""
+    gitleaks_enabled: bool = True
+    audit_missing_totp: bool = True
+    max_password_age_days: int = 180
 
     @classmethod
     def from_plugin_config(cls, cfg: Optional[Mapping[str, Any]] = None,
                            env: Optional[Mapping[str, str]] = None) -> "PassRotateConfig":
         cfg = dict(cfg or {})
+        explicit_env = env  # None -> Hermes secret scope / os.environ
         env = os.environ if env is None else env
 
         def s(key: str, *env_keys: str, default: str = "") -> str:
@@ -65,8 +104,9 @@ class PassRotateConfig:
             if v not in (None, ""):
                 return str(v)
             for k in env_keys:
-                if env.get(k):
-                    return str(env[k])
+                v = read_secret_env(k, explicit_env)
+                if v:
+                    return v
             return default
 
         backend = s("backend", default="auto").strip().lower()
@@ -91,7 +131,22 @@ class PassRotateConfig:
             audit_reason_prefix=s("audit_reason_prefix", default="Hermes pass-rotate"),
             state_dir=state,
             stale_days=max(1, _num(cfg.get("stale_days"), 365, int)),
+            encryption_mode=_choice(cfg.get("encryption_mode"), ("auto", "age", "aesgcm", "none"), "auto"),
+            pii_egress_mode=_choice(cfg.get("pii_egress_mode"), ("off", "warn", "redact", "pseudonymize"), "redact"),
+            pii_use_ner=_bool(cfg.get("pii_use_ner"), True),
+            pii_use_gliner=_bool(cfg.get("pii_use_gliner"), False),
+            doc_guard_enabled=_bool(cfg.get("doc_guard_enabled"), True),
+            sensitive_doc_dirs=_list(cfg.get("sensitive_doc_dirs")),
+            doc_store_dir=s("doc_store_dir"),
+            gitleaks_enabled=_bool(cfg.get("gitleaks_enabled"), True),
+            audit_missing_totp=_bool(cfg.get("audit_missing_totp"), True),
+            max_password_age_days=max(1, _num(cfg.get("max_password_age_days"),
+                                              _num(cfg.get("stale_days"), 180, int), int)),
         )
+
+    @property
+    def doc_store_path(self) -> Path:
+        return Path(self.doc_store_dir).expanduser() if self.doc_store_dir else self.state_path / "docs"
 
     @property
     def state_path(self) -> Path:
@@ -110,4 +165,9 @@ class PassRotateConfig:
             "hibp_enabled": self.hibp_enabled, "min_score": self.min_score,
             "password_length": self.password_length, "cua_space": self.cua_space,
             "watch_tool_outputs": self.watch_tool_outputs, "state_dir": self.state_dir,
+            "encryption_mode": self.encryption_mode, "pii_egress_mode": self.pii_egress_mode,
+            "pii_use_ner": self.pii_use_ner, "pii_use_gliner": self.pii_use_gliner,
+            "doc_guard_enabled": self.doc_guard_enabled, "sensitive_doc_dirs": list(self.sensitive_doc_dirs),
+            "doc_store_dir": self.doc_store_dir, "gitleaks_enabled": self.gitleaks_enabled,
+            "audit_missing_totp": self.audit_missing_totp, "max_password_age_days": self.max_password_age_days,
         }

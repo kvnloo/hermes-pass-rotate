@@ -9,7 +9,8 @@ from pass_rotate.config import PassRotateConfig  # noqa: E402
 
 
 def make_config(tmp: str, **kw) -> PassRotateConfig:
-    base = {"state_dir": str(Path(tmp) / "state"), "hibp_enabled": False, "backend": "pass-cli"}
+    base = {"state_dir": str(Path(tmp) / "state"), "hibp_enabled": False, "backend": "pass-cli",
+            "audit_missing_totp": False, "max_password_age_days": 365}
     base.update(kw)
     return PassRotateConfig.from_plugin_config(base, env={})
 

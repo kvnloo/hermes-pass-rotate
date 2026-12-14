@@ -20,7 +20,7 @@ from .config import PassRotateConfig
 from .util import atomic_write, scrub, wipe_file
 
 KNOWN_PASS_CLI = Path.home() / ".local" / "bin" / "pass-cli"
-KNOWN_LOCAL = Path("/Users/kvn/workspace/repos/pass-cli/selfhosted/pass_cli_local.py")
+KNOWN_LOCAL = Path.home() / "workspace/repos/pass-cli/selfhosted/pass_cli_local.py"
 
 
 class BackendError(RuntimeError):
@@ -42,12 +42,14 @@ class VaultItem:
     modified_at: str = ""
     password: str = field(default="", repr=False)
     has_totp: bool = False
+    last_use_at: str = ""
 
     def meta(self) -> dict:
         """Metadata only - no password, note or extra field values."""
         return {"id": self.id, "vault": self.vault, "title": self.title, "type": self.item_type,
                 "username": self.username or self.email, "urls": list(self.urls),
-                "created_at": self.created_at, "modified_at": self.modified_at, "has_totp": self.has_totp}
+                "created_at": self.created_at, "modified_at": self.modified_at, "has_totp": self.has_totp,
+                "last_use_at": self.last_use_at}
 
 
 # ---------------------------------------------------------------- password tool
@@ -286,7 +288,7 @@ class UpstreamPassCliBackend(VaultBackend):
                          urls=[str(u) for u in (login.get("urls") or [])], note=str(content.get("note") or ""),
                          extra_fields=extras, created_at=str(d.get("create_time", "")),
                          modified_at=str(d.get("modify_time", "")), password=str(login.get("password") or ""),
-                         has_totp=bool(login.get("totp_uri")))
+                         has_totp=bool(login.get("totp_uri")), last_use_at=str(d.get("last_use_time") or ""))
 
     def update_password(self, vault: str, item_id: str, new_password: str, reason: str = "") -> str:
         # `--field password=NEW` puts the value in argv (briefly visible to local `ps`): inherent to pass-cli.

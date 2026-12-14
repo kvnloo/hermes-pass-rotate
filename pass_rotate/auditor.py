@@ -6,7 +6,9 @@ import hmac
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -16,7 +18,8 @@ from typing import Optional
 from . import playbooks
 from .backends import PasswordTool, VaultBackend, VaultItem
 from .config import PassRotateConfig
-from .util import iso_now, mask_secret, normalize_origin, sha1_hex_upper, sha256_hex
+from .crypto import secure_wipe
+from .util import ensure_private_dir, iso_now, mask_secret, normalize_origin, sha1_hex_upper, sha256_hex
 
 # (kind, regex). Prefixes are specific on purpose to keep false positives low.
 SECRET_PATTERNS = [
@@ -154,8 +157,12 @@ def audit_vault(backend: VaultBackend, config: PassRotateConfig, vault: Optional
             if n:
                 issues.append({"type": "breached", "severity": "critical", "count": n})
             age = _age_days(item.modified_at or item.created_at)
-            if age is not None and age > config.stale_days:
-                issues.append({"type": "stale", "severity": "low", "age_days": age})
+            if age is not None and age > config.max_password_age_days:
+                issues.append({"type": "stale", "severity": "low", "age_days": age,
+                               "max_age_days": config.max_password_age_days})
+            if config.audit_missing_totp and not item.has_totp:
+                issues.append({"type": "no_totp", "severity": "low",
+                               "advice": "enable 2FA/TOTP on the site and store the secret in this item"})
             item_entry = {**item.meta(), "score": sc["score"], "issues": issues}
             (findings if issues else healthy).append(item_entry)
     index = {(e["vault"], e["id"]): e for e in findings + healthy}
@@ -178,7 +185,7 @@ def audit_vault(backend: VaultBackend, config: PassRotateConfig, vault: Optional
     findings.sort(key=lambda f: order[f["severity"]])
     summary = {"scanned": scanned, "findings": len(findings),
                **{t: sum(1 for f in findings for i in f["issues"] if i["type"] == t)
-                  for t in ("weak", "reused", "breached", "stale")}}
+                  for t in ("weak", "reused", "breached", "stale", "no_totp")}}
     out = {"audited_at": iso_now(), "backend": backend.name, "vaults": vaults, "summary": summary,
            "findings": findings, "warnings": hibp.warnings + errors[:10]}
     if include_healthy:
@@ -206,9 +213,40 @@ def _targets(target: str) -> list:
     return []
 
 
+def gitleaks_available() -> Optional[str]:
+    return shutil.which("gitleaks")
+
+
+def _run_gitleaks(target: str, state_dir: Path) -> Optional[list]:
+    """Run ``gitleaks detect --no-git`` on a file/dir. Returns raw findings (they hold secrets: callers must
+    hash+redact immediately) or None when unavailable/failed. The temp report is zero-wiped."""
+    binary = gitleaks_available()
+    if not binary:
+        return None
+    ensure_private_dir(state_dir)
+    fd, report = tempfile.mkstemp(prefix="gitleaks.", suffix=".json", dir=str(state_dir))
+    os.close(fd)
+    try:
+        r = subprocess.run([binary, "detect", "--source", target, "--no-git", "--no-banner", "--report-format",
+                            "json", "--report-path", report, "--exit-code", "0"],
+                           capture_output=True, text=True, timeout=120)
+        if r.returncode not in (0, 1):
+            return None
+        raw = Path(report).read_text() or "[]"
+        data = json.loads(raw)
+        return data if isinstance(data, list) else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    finally:
+        secure_wipe(report)
+
+
 def scan_leaks(target: str, backend: Optional[VaultBackend] = None, config: Optional[PassRotateConfig] = None,
-               vault: Optional[str] = None, mode: str = "auto") -> dict:
-    """``target``: file, directory, ``git-diff[:path]`` or a literal snippet."""
+               vault: Optional[str] = None, mode: str = "auto", engine: str = "auto") -> dict:
+    """``target``: file, directory, ``git-diff[:path]`` or a literal snippet.
+
+    ``engine``: ``builtin`` | ``gitleaks`` | ``auto`` (gitleaks too when installed and ``config.gitleaks_enabled``).
+    Findings are merged and de-duplicated by (file, line, SHA-256); secrets are always redacted."""
     sources = []  # (label, text)
     if mode == "snippet" or (mode == "auto" and not target.startswith("git-diff") and not Path(target).expanduser().exists()):
         sources.append(("snippet", target))
@@ -231,10 +269,12 @@ def scan_leaks(target: str, backend: Optional[VaultBackend] = None, config: Opti
     if backend is not None and config is not None:
         fp_map = _vault_fingerprints(backend, config, vault)
     hits = []
+    builtin_values: dict = {}  # (source, line) -> [raw values]; process-local, never returned
     for label, text in sources:
         for h in find_secrets(text):
             line = text.count("\n", 0, h["start"]) + 1
             fp = sha256_hex(h["value"])
+            builtin_values.setdefault((label, line), []).append(h["value"])
             match = fp_map.get(fp)
             service = playbooks.service_for_secret_kind(h["kind"])
             pb = playbooks.for_service(service) if service else None
@@ -242,7 +282,35 @@ def scan_leaks(target: str, backend: Optional[VaultBackend] = None, config: Opti
                          "fingerprint": fp[:12], "in_vault": bool(match), "vault_item": match,
                          "rotation_plan": {"change_url": pb["change_url"] if pb else "", "steps": pb["steps"] if pb else
                                            playbooks.load()["fallback"]["steps"]}})
-    return {"scanned_sources": len(sources), "leaks": len(hits), "hits": hits}
+    gl_info = {"requested": engine, "used": False, "available": bool(gitleaks_available())}
+    want_gl = engine == "gitleaks" or (engine == "auto" and (config is None or config.gitleaks_enabled))
+    path_target = target and "\n" not in target and len(target) < 4096 and Path(target).expanduser().exists()
+    if want_gl and path_target and not target.startswith("git-diff"):
+        state = config.state_path if config else Path(tempfile.gettempdir())
+        raw = _run_gitleaks(str(Path(target).expanduser()), state)
+        if raw is not None:
+            gl_info["used"] = True
+            seen = {(h["source"], h["line"], h["fingerprint"]) for h in hits}
+            for f in raw[:500]:
+                if not isinstance(f, dict) or not f.get("Secret"):
+                    continue
+                secret = str(f["Secret"])
+                if any(secret in v or v in secret for v in
+                       builtin_values.get((str(f.get("File", "")), int(f.get("StartLine") or 0)), ())):
+                    continue  # same credential already found by a built-in pattern
+                full = sha256_hex(secret)
+                key = (str(f.get("File", "")), int(f.get("StartLine") or 0), full[:12])
+                if key in seen:
+                    continue
+                seen.add(key)
+                match = fp_map.get(full)
+                hits.append({"source": key[0], "line": key[1], "kind": "gitleaks:" + str(f.get("RuleID", "generic")),
+                             "redacted": mask_secret(str(f["Secret"])), "fingerprint": full[:12],
+                             "in_vault": bool(match), "vault_item": match, "engine": "gitleaks",
+                             "rotation_plan": {"change_url": "", "steps": playbooks.load()["fallback"]["steps"]}})
+        elif engine == "gitleaks":
+            gl_info["error"] = "gitleaks not available or failed"
+    return {"scanned_sources": len(sources), "leaks": len(hits), "hits": hits, "gitleaks": gl_info}
 
 
 def _vault_fingerprints(backend: VaultBackend, config: PassRotateConfig, vault: Optional[str]) -> dict:

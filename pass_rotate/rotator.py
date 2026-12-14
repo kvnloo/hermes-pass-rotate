@@ -9,11 +9,11 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
-from . import playbooks
+from . import crypto, playbooks
 from .backends import BackendError, PasswordTool, VaultBackend
-from .config import PassRotateConfig
+from .config import PassRotateConfig, read_secret_env
 from .util import (atomic_write, atomic_write_json, ensure_private_dir, iso_now, normalize_origin, scrub,
-                   sha256_hex, wipe_file)
+                   sha256_hex)
 
 _ID_RX = re.compile(r"^rot_[0-9a-f]{16}$")
 _redaction_registrar = None  # set by the plugin entry point when ctx.register_redaction_patterns exists
@@ -35,6 +35,7 @@ class RotationManager:
         self.dir = ensure_private_dir(config.state_path)
         self.ledger = self.dir / "rotations.jsonl"
         self.superseded_path = self.dir / "superseded.json"
+        self.staging_info: dict = {}
 
     # ------------------------------------------------------------ paths / io
     def _meta_path(self, rid: str) -> Path:
@@ -51,6 +52,22 @@ class RotationManager:
             return json.loads(self._meta_path(rid).read_text())
         except (OSError, ValueError):
             raise RotationError(f"unknown rotation {rid}") from None
+
+    # ------------------------------------------------------------ encrypted staging
+    def _aad(self, rid: str) -> str:
+        return f"rotation:{rid}"
+
+    def _write_secret(self, rid: str, value: str) -> None:
+        blob, info = crypto.seal_bytes(value.encode("utf-8"), self._aad(rid), self.config.state_path,
+                                       self.config.encryption_mode)
+        atomic_write(self._secret_path(rid), blob)
+        self.staging_info = info
+
+    def _read_secret(self, rid: str) -> str:
+        raw = self._secret_path(rid).read_bytes()
+        if crypto.parse_envelope(raw) is None:  # legacy plaintext staging file (pre-0.2.0)
+            return raw.decode("utf-8")
+        return crypto.unseal_bytes(raw, self._aad(rid), self.config.state_path).decode("utf-8")
 
     def _save(self, meta: dict) -> None:
         atomic_write_json(self._meta_path(meta["rotation_id"]), meta)
@@ -102,7 +119,7 @@ class RotationManager:
         steps = list(pb["steps"])
         if kind == "password":
             new = self.tool.generate(length or self.config.password_length)
-            atomic_write(self._secret_path(rid), new)
+            self._write_secret(rid, new)
             self._register_redaction(new)
             meta.update(status="staged", new_score=self.tool.score(new)["score"], new_digest=sha256_hex(new)[:16])
         else:
@@ -112,7 +129,9 @@ class RotationManager:
         return {"rotation_id": rid, "handle_current": f"passrotate:{vault}/{item}",
                 "handle_new": f"passrotate:next/{rid}" if kind == "password" else None,
                 "origin": origin, "change_url": meta["change_url"], "old_score": old_score,
-                "new_score": meta["new_score"], "status": meta["status"], "workflow_steps": steps}
+                "new_score": meta["new_score"], "status": meta["status"], "workflow_steps": steps,
+                "staging_encrypted": bool(self.staging_info.get("encrypted")) if kind == "password" else None,
+                "staging_alg": self.staging_info.get("alg") if kind == "password" else None}
 
     def resolve_staged_secret(self, rid: str) -> str:
         """Python-only. Used by the login backend; never by a tool handler's return value."""
@@ -120,16 +139,16 @@ class RotationManager:
         if meta["status"] not in ("staged", "commit_failed"):
             raise RotationError("no staged secret")
         try:
-            return self._secret_path(rid).read_text()
-        except OSError:
-            raise RotationError("staged secret missing") from None
+            return self._read_secret(rid)
+        except (OSError, crypto.CryptoError):
+            raise RotationError("staged secret missing or unreadable") from None
 
     def stage_external_secret(self, rid: str, source: str) -> None:
         """Pull a secret from env:NAME / file:PATH / clipboard into 0600 staging without exposing it."""
         value = self._read_source(source)
         if not value:
             raise RotationError("secret source was empty")
-        atomic_write(self._secret_path(rid), value)
+        self._write_secret(rid, value)
         self._register_redaction(value)
         meta = self.get_rotation(rid)
         meta.update(status="staged", new_digest=sha256_hex(value)[:16], new_score=self.tool.score(value)["score"])
@@ -137,7 +156,7 @@ class RotationManager:
 
     def _read_source(self, source: str) -> str:
         if source.startswith("env:"):
-            return os.environ.get(source[4:], "").strip()
+            return read_secret_env(source[4:]).strip()
         if source.startswith("file:"):
             try:
                 return Path(source[5:]).expanduser().read_text().strip()
@@ -175,7 +194,7 @@ class RotationManager:
         new_score = self.tool.score(secret)["score"]
         if new_id != meta["item_id"]:
             self._mark_superseded(meta["vault"], meta["item_id"])
-        wiped = wipe_file(self._secret_path(rid))
+        wiped = crypto.secure_wipe(self._secret_path(rid))
         meta.update(status="committed", committed_at=iso_now(), new_item_id=new_id, new_score=new_score,
                     evidence=scrub(evidence, [secret])[:300])
         self._save(meta)
@@ -190,7 +209,7 @@ class RotationManager:
         meta = self.get_rotation(rid)
         if meta["status"] == "committed":
             raise RotationError("already committed")
-        wiped = wipe_file(self._secret_path(rid))
+        wiped = crypto.secure_wipe(self._secret_path(rid))
         meta.update(status="aborted", aborted_at=iso_now())
         self._save(meta)
         self._audit("abort", meta, reason=reason[:200], secret_wiped=wiped)

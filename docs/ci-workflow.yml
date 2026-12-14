@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: tests (${{ matrix.os }}, py${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+  hygiene:
+    name: public-surface hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for personal paths, emails and internal ids
+        run: |
+          set -u
+          files=$(git ls-files | grep -v -E '\.(png|jpg|mp4|gif)$' | grep -v '^\.github/workflows/ci\.yml$')
+          fail=0
+          check() {
+            if echo "$files" | xargs grep -n -I -E "$1" ; then
+              echo "::error::public hygiene violation: $2"; fail=1
+            fi
+          }
+          check '/(Users|home)/[a-z][a-z0-9._-]+/(workspace|\.hermes|\.claude)' 'absolute personal home path'
+          check '[A-Za-z0-9._%+-]+@(gmail|outlook|hotmail|yahoo|icloud)\.com' 'personal email address'
+          check '\bt_[0-9a-f]{8,}\b' 'internal tracker id'
+          exit $fail

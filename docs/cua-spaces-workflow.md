@@ -68,7 +68,7 @@ The runner never touches existing vaults. It creates `pass-rotate-demo-<timestam
 Uses `kvnloo/pass-cli` (`pass-cli-local`) against an ephemeral `passd` and still uses the real `pass-cli` binary for password score/generate.
 
 ```bash
-# prerequisites: /Users/kvn/workspace/repos/passd and the pass-cli-local adapter
+# prerequisites: <path-to>/passd and the pass-cli-local adapter
 python -m demo.run_e2e_demo                          # default: --mode local-fork
 ```
 

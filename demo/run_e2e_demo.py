@@ -38,7 +38,7 @@ from pass_rotate.rotator import RotationManager  # noqa: E402
 
 OUT = ROOT / "demo" / "out"
 FRAMES = OUT / "frames"
-PASSD_REPO = Path("/Users/kvn/workspace/repos/passd")
+PASSD_REPO = Path(os.environ.get("PASSD_REPO") or (Path.home() / "workspace" / "repos" / "passd"))
 MASTER = "demo-master-" + hashlib.sha256(str(os.getpid()).encode()).hexdigest()[:10]
 FIXTURE = ROOT / "demo" / "hibp_demo_fixtures.json"
 LEAKED_REPO = ROOT / "demo" / "sample_leaked_repo"

@@ -7,7 +7,7 @@ from pass_rotate.backends import KNOWN_LOCAL, PassdLocalBackend, PasswordTool
 from pass_rotate.login_backend import PassRotateLoginBackend
 from pass_rotate.rotator import RotationManager
 
-PASSD = Path("/Users/kvn/workspace/repos/passd")
+PASSD = Path.home() / "workspace/repos/passd"
 MASTER = "pr-integration-master"
 OLD = "OldPassw0rd-initial"
 

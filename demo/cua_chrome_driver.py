@@ -24,11 +24,23 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
+def _default_cua_bin() -> str:
+    env = os.environ.get("CUA_DRIVER_BIN")
+    if env:
+        return env
+    found = shutil.which("cua-driver")
+    if found:
+        return found
+    tools_dir = Path.home() / ".hermes" / "tools"
+    if tools_dir.is_dir():
+        for cand in sorted(tools_dir.glob("cua-driver-*/CuaDriver.app/Contents/MacOS/cua-driver"), reverse=True):
+            if cand.is_file():
+                return str(cand)
+    return "/Applications/CuaDriver.app/Contents/MacOS/cua-driver"
+
+
 CHROME_BIN = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-CUA_BIN = os.environ.get(
-    "CUA_DRIVER_BIN",
-    "/Users/kvn/.hermes/tools/cua-driver-0.52.0-darwin-arm64/CuaDriver.app/Contents/MacOS/cua-driver",
-)
+CUA_BIN = _default_cua_bin()
 WINDOW_W, WINDOW_H = 1280, 820
 
 

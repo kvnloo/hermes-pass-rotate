@@ -1,12 +1,12 @@
 manifest_version: 2
 api_version: 1
 name: pass-rotate
-version: "0.1.0"
+version: "0.2.0"
 kind: standalone
-description: Audit a Proton Pass vault, find leaked keys, and rotate credentials model-blind (the LLM never sees a secret).
+description: Audit a Proton Pass vault, find leaked keys, rotate credentials model-blind, encrypt staging, and keep PII/PHI and sensitive documents out of model context.
 author: kvnloo
 requires_hermes: ">=0.23.0"
-tags: [security, passwords, proton-pass, rotation]
+tags: [security, passwords, proton-pass, rotation, privacy, encryption]
 config_schema:
   backend: {type: string, default: auto, label: Backend, description: "auto | pass-cli | pass-cli-local"}
   pass_cli_path: {type: string, default: "", label: pass-cli path, description: "Path to the official pass-cli (auto-detected if empty)"}
@@ -24,6 +24,16 @@ config_schema:
   watch_tool_outputs: {type: boolean, default: true, label: Watch tool outputs, description: "Warn when a tool result contains a live-looking key"}
   audit_reason_prefix: {type: string, default: "Hermes pass-rotate", label: Audit reason prefix, description: "Prefix of PROTON_PASS_AGENT_REASON"}
   state_dir: {type: string, default: "", label: State dir, description: "Staging + ledger dir (default: plugin data dir)"}
+  encryption_mode: {type: string, default: auto, label: Staging encryption, description: "auto | age | aes-gcm | none (auto prefers age, then AES-256-GCM)"}
+  pii_egress_mode: {type: string, default: redact, label: PII egress mode, description: "off | warn | redact | pseudonymize for tool results"}
+  pii_use_ner: {type: boolean, default: true, label: Presidio NER, description: "Use presidio_analyzer when installed"}
+  pii_use_gliner: {type: boolean, default: false, label: GLiNER NER, description: "Use gliner when installed (local model)"}
+  doc_guard_enabled: {type: boolean, default: true, label: Document guard, description: "Block raw reads of sensitive document folders"}
+  sensitive_doc_dirs: {type: array, default: [], label: Sensitive folders, description: "Folders whose files must never reach model context"}
+  doc_store_dir: {type: string, default: "", label: Document store, description: "Encrypted store (default: state dir/docs)"}
+  gitleaks_enabled: {type: boolean, default: true, label: gitleaks, description: "Merge gitleaks findings when the binary is installed"}
+  audit_missing_totp: {type: boolean, default: true, label: Flag missing TOTP, description: "Low-severity audit issue for logins without 2FA"}
+  max_password_age_days: {type: number, default: 180, label: Max password age, description: "Older passwords are flagged stale"}
 provides_tools:
   - pass_audit_vault
   - pass_scan_leaks
@@ -31,5 +41,8 @@ provides_tools:
   - pass_rotate_commit
   - pass_rotate_abort
   - pass_rotate_status
+  - pass_scan_pii_phi
+  - pass_seal_document
 provides_hooks:
+  - pre_tool_call
   - transform_tool_result

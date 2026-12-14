@@ -28,8 +28,9 @@ def load():
 class DiscoveryTests(unittest.TestCase):
     def test_manifest(self):
         text = (ROOT / "plugin.yaml").read_text()
-        for needle in ("manifest_version: 2", "name: pass-rotate", 'version: "0.1.0"', "kind: standalone",
-                       'requires_hermes: ">=0.23.0"', "transform_tool_result"):
+        for needle in ("manifest_version: 2", "name: pass-rotate", 'version: "0.2.0"', "kind: standalone",
+                       'requires_hermes: ">=0.23.0"', "transform_tool_result", "pre_tool_call",
+                       "pass_scan_pii_phi", "pass_seal_document"):
             self.assertIn(needle, text)
 
     def test_register_everything(self):
@@ -37,13 +38,14 @@ class DiscoveryTests(unittest.TestCase):
             ctx = FakeCtx({"state_dir": t, "backend": "pass-cli", "hibp_enabled": False})
             load().register(ctx)
             self.assertEqual(set(ctx.tools), {"pass_audit_vault", "pass_scan_leaks", "pass_rotate_start",
-                                              "pass_rotate_commit", "pass_rotate_abort", "pass_rotate_status"})
+                                              "pass_rotate_commit", "pass_rotate_abort", "pass_rotate_status",
+                                              "pass_scan_pii_phi", "pass_seal_document"})
             for schema, _ in ctx.tools.values():
                 self.assertEqual(schema["parameters"]["type"], "object")
             self.assertEqual(ctx.logins[0].name, "passrotate")
             self.assertIn("pass-rotate", ctx.cli); self.assertIn("pass-rotate", ctx.skills)
             self.assertTrue(ctx.skills["pass-rotate"].exists())
-            self.assertIn("transform_tool_result", ctx.hooks); self.assertTrue(ctx.patterns)
+            self.assertEqual(set(ctx.hooks), {"pre_tool_call", "transform_tool_result"}); self.assertTrue(ctx.patterns)
             import re
             for p in ctx.patterns: re.compile(p)
 

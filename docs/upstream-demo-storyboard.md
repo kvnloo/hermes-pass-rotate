@@ -1,4 +1,4 @@
-# Upstream demo storyboard (for @director polish)
+# Upstream demo storyboard (for demo polish)
 
 Target: ~56s, 1080p60, one continuous story: *an agent fixes weak and leaked credentials and never sees a password.*
 Current cut: `demo/out/pass-rotate-upstream-demo.mp4` (assembled by `demo/record_demo_video.py`). Source frames: `demo/out/frames/`.

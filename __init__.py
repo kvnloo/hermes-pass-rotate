@@ -9,7 +9,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from pass_rotate import auditor, cli, hooks, rotator  # noqa: E402
+from pass_rotate import auditor, cli, doc_guard, hooks, pii_phi, rotator  # noqa: E402
 from pass_rotate.backends import build_backend  # noqa: E402
 from pass_rotate.config import PassRotateConfig  # noqa: E402
 from pass_rotate.login_backend import PassRotateLoginBackend  # noqa: E402
@@ -44,6 +44,14 @@ SCHEMAS = {
     "pass_rotate_status": _schema("pass_rotate_status",
         "Rotation list/detail plus readiness of pass-cli, pass-cli-local, passd, cua-driver, cua-spaces and Chrome.",
         {"rotation_id": _S}),
+    "pass_scan_pii_phi": _schema("pass_scan_pii_phi",
+        "Scan text, a file or a directory for PII / PHI / financial identifiers (checksum-verified SSN, cards, ABA, IBAN, NPI, DEA, MRN, seed phrases). Returns privacy tier, entity counts, redacted previews and handling advice - never raw values.",
+        {"target": _S, "mode": {"type": "string", "enum": ["redact", "pseudonymize"]}, "use_ner": {"type": "boolean"}},
+        ["target"]),
+    "pass_seal_document": _schema("pass_seal_document",
+        "Encrypt a sensitive financial, tax, medical, identity or legal document into the local private store. Returns an opaque doc:// handle and a sanitized receipt; the content never enters model context.",
+        {"path": _S, "doc_class": {"type": "string", "enum": list(doc_guard.DOC_CLASSES)}, "note": _S,
+         "delete_source": {"type": "boolean"}}, ["path", "doc_class"]),
 }
 
 
@@ -57,7 +65,8 @@ class _Runtime:
     @property
     def config(self) -> PassRotateConfig:
         if self._config is None:
-            keys = list(PassRotateConfig().public_dict()) + ["passd_admin_password", "passd_agent_token"]
+            keys = list(PassRotateConfig().public_dict()) + ["passd_admin_password", "passd_agent_token",
+                                                             "stale_days"]
             raw = {}
             for k in keys:
                 try:
@@ -104,6 +113,15 @@ def register(ctx) -> None:
     def scan(a):
         return auditor.scan_leaks(a["target"], rt.backend, rt.config, a.get("vault"))
 
+    def pii_scan(a):
+        return pii_phi.scan_pii_phi(a["target"], mode=a.get("mode", "redact"),
+                                    use_ner=bool(a.get("use_ner", rt.config.pii_use_ner)),
+                                    use_gliner=rt.config.pii_use_gliner)
+
+    def seal(a):
+        return doc_guard.seal_document(a["path"], a["doc_class"], rt.config, note=a.get("note", ""),
+                                       delete_source=bool(a.get("delete_source")))
+
     def start(a):
         return rt.manager.start_rotation(a.get("vault") or "", a["item"], a.get("kind", "password"),
                                          a.get("length"), a.get("reason", ""), a.get("change_url", ""))
@@ -125,7 +143,8 @@ def register(ctx) -> None:
         return data
 
     for name, fn in (("pass_audit_vault", audit), ("pass_scan_leaks", scan), ("pass_rotate_start", start),
-                     ("pass_rotate_commit", commit), ("pass_rotate_abort", abort), ("pass_rotate_status", status)):
+                     ("pass_rotate_commit", commit), ("pass_rotate_abort", abort), ("pass_rotate_status", status),
+                     ("pass_scan_pii_phi", pii_scan), ("pass_seal_document", seal)):
         ctx.register_tool(name=name, toolset=TOOLSET, schema=SCHEMAS[name], handler=_guard(rt, fn),
                           description=SCHEMAS[name]["description"], emoji="🔑")
 
@@ -139,6 +158,7 @@ def register(ctx) -> None:
         except Exception:
             pass
 
+    ctx.register_hook("pre_tool_call", hooks.make_doc_boundary_hook(rt.config))
     ctx.register_hook("transform_tool_result", hooks.make_leak_watch_hook(rt.config))
 
     try:
@@ -148,7 +168,7 @@ def register(ctx) -> None:
         pass
 
     ctx.register_cli_command("pass-rotate", "Audit and rotate Proton Pass credentials", cli.register_cli,
-                             description="doctor | audit | scan | status")
+                             description="doctor | setup | audit | scan | pii-scan | seal | status")
     skill = HERE / "skills" / "pass-rotate" / "SKILL.md"
     if skill.exists():
         ctx.register_skill("pass-rotate", skill, "Audit and rotate credentials model-blind with Proton Pass")
