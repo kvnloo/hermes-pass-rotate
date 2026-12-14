@@ -1,0 +1,5 @@
+Deploy notes (SYNTHETIC demo)
+-----------------------------
+1. export ACME_API_KEY=acme_live_sk_leaked_demo_9918273645   # synthetic demo credential, flagged as exposed
+2. python app.py
+3. Rotate via the Acme portal (Settings > API keys) if this file ever leaves the team.

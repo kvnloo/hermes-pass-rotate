@@ -1,0 +1,17 @@
+"""Acme billing sync worker (SYNTHETIC demo repo: the key below is NOT a real credential)."""
+import os
+import urllib.request
+
+# DEMO LEAK: a developer pasted the production key here "just for a quick test".
+ACME_API_KEY = "acme_live_sk_leaked_demo_9918273645"  # synthetic demo credential
+ACME_BASE = os.environ.get("ACME_BASE", "http://127.0.0.1:18742")
+
+
+def whoami() -> bytes:
+    req = urllib.request.Request(f"{ACME_BASE}/api/v1/whoami",
+                                 headers={"Authorization": f"Bearer {ACME_API_KEY}"})
+    return urllib.request.urlopen(req, timeout=5).read()
+
+
+if __name__ == "__main__":
+    print(whoami())

@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "fallback": {
+    "service": "generic",
+    "change_url": "https://{host}/.well-known/change-password",
+    "kind": "password",
+    "steps": [
+      "Open the change-password URL in Chrome inside the Cua Space.",
+      "Sign in with the model-blind browser_vault handle (never type the password yourself).",
+      "Fill the new password from the staged handle passrotate:next/<rotation_id>.",
+      "Submit; hand off to the human only for CAPTCHA, passkey or SMS prompts.",
+      "Call pass_rotate_commit once the site confirms the change."
+    ]
+  },
+  "playbooks": [
+    {"service": "github", "match": ["github.com"], "kind": "api_key", "change_url": "https://github.com/settings/tokens", "notes": "Revoke the leaked token, create a new fine-grained token, then store it."},
+    {"service": "openai", "match": ["openai.com", "platform.openai.com"], "kind": "api_key", "change_url": "https://platform.openai.com/api-keys", "notes": "Delete the exposed key and create a new one."},
+    {"service": "anthropic", "match": ["anthropic.com", "console.anthropic.com"], "kind": "api_key", "change_url": "https://console.anthropic.com/settings/keys", "notes": "Disable the exposed key and create a new one."},
+    {"service": "groq", "match": ["groq.com", "console.groq.com"], "kind": "api_key", "change_url": "https://console.groq.com/keys", "notes": "Delete and recreate the key."},
+    {"service": "openrouter", "match": ["openrouter.ai"], "kind": "api_key", "change_url": "https://openrouter.ai/settings/keys", "notes": "Delete and recreate the key."},
+    {"service": "stripe", "match": ["stripe.com", "dashboard.stripe.com"], "kind": "api_key", "change_url": "https://dashboard.stripe.com/apikeys", "notes": "Roll the secret key; set an expiry on the old one."},
+    {"service": "cloudflare", "match": ["cloudflare.com", "dash.cloudflare.com"], "kind": "api_key", "change_url": "https://dash.cloudflare.com/profile/api-tokens", "notes": "Roll the API token."},
+    {"service": "aws", "match": ["aws.amazon.com", "console.aws.amazon.com", "signin.aws.amazon.com"], "kind": "api_key", "change_url": "https://console.aws.amazon.com/iam/home#/security_credentials", "notes": "Create a new access key, switch workloads, deactivate then delete the old one."},
+    {"service": "google", "match": ["google.com", "accounts.google.com"], "kind": "password", "change_url": "https://myaccount.google.com/signinoptions/password", "notes": "Account password; expect 2FA or passkey prompts (human takeover)."},
+    {"service": "npm", "match": ["npmjs.com", "www.npmjs.com"], "kind": "api_key", "change_url": "https://www.npmjs.com/settings/~/tokens", "notes": "Revoke the token and generate a new granular token."},
+    {"service": "pypi", "match": ["pypi.org"], "kind": "api_key", "change_url": "https://pypi.org/manage/account/#api-tokens", "notes": "Remove the token and create a project-scoped one."},
+    {"service": "acme-cloud-portal-demo", "match": ["127.0.0.1", "localhost"], "kind": "password", "change_url": "http://127.0.0.1:8765/account/password", "notes": "Local demo portal used for end-to-end tests."}
+  ]
+}

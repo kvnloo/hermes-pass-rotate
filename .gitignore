@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+*.egg-info/
+build/
+dist/
+# never commit staged secrets or ledgers
+*.secret
+rotations.jsonl
+state/
+demo/out/
