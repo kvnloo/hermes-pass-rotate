@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -161,11 +162,15 @@ def register(ctx) -> None:
     ctx.register_hook("pre_tool_call", hooks.make_doc_boundary_hook(rt.config))
     ctx.register_hook("transform_tool_result", hooks.make_leak_watch_hook(rt.config))
 
-    try:
-        rt.login_backend = PassRotateLoginBackend(rt.backend, rt.manager, rt.config)
-        ctx.register_login_backend(rt.login_backend)
-    except Exception:
-        pass
+    # Hermes accepts password-manager login backends only from bundled or catalog-installed plugins
+    # (verified/official tier). A local install is rejected with a WARNING on every load, so this is
+    # opt-in (PASS_ROTATE_LOGIN_BACKEND=1) for catalog installs.
+    if os.environ.get("PASS_ROTATE_LOGIN_BACKEND") == "1":
+        try:
+            rt.login_backend = PassRotateLoginBackend(rt.backend, rt.manager, rt.config)
+            ctx.register_login_backend(rt.login_backend)
+        except Exception:
+            pass
 
     ctx.register_cli_command("pass-rotate", "Audit and rotate Proton Pass credentials", cli.register_cli,
                              description="doctor | setup | audit | scan | pii-scan | seal | status")
