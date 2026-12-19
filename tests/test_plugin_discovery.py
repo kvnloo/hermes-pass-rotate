@@ -42,12 +42,20 @@ class DiscoveryTests(unittest.TestCase):
                                               "pass_scan_pii_phi", "pass_seal_document"})
             for schema, _ in ctx.tools.values():
                 self.assertEqual(schema["parameters"]["type"], "object")
-            self.assertEqual(ctx.logins[0].name, "passrotate")
+            self.assertEqual(ctx.logins, [])  # login backend is opt-in
             self.assertIn("pass-rotate", ctx.cli); self.assertIn("pass-rotate", ctx.skills)
             self.assertTrue(ctx.skills["pass-rotate"].exists())
             self.assertEqual(set(ctx.hooks), {"pre_tool_call", "transform_tool_result"}); self.assertTrue(ctx.patterns)
             import re
             for p in ctx.patterns: re.compile(p)
+
+    def test_login_backend_opt_in(self):
+        import os
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, {"PASS_ROTATE_LOGIN_BACKEND": "1"}):
+            ctx = FakeCtx({"state_dir": t, "backend": "pass-cli", "hibp_enabled": False})
+            load().register(ctx)
+            self.assertEqual(ctx.logins[0].name, "passrotate")
 
     def test_scan_tool_and_hook_never_echo_secret(self):
         with tempfile.TemporaryDirectory() as t:
